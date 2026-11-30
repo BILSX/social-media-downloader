@@ -3161,6 +3161,10 @@ export class Downloader {
     // arrives with the faster of the two, and tikwm still wins whenever it is
     // the faster — which is the only condition under which its richer payload
     // was worth waiting for.
+    // Prefer the paid provider when configured; it is entirely optional.
+    const tikHubResult = await this.tryTikHubMethod(url)
+    if (tikHubResult) return tikHubResult
+
     const raced = await firstResult([
       () => this.tryTikwmMethod(url),
       () => this.tryTikTokCobalt(url),
@@ -3626,44 +3630,134 @@ export class Downloader {
     return null
   }
 
+  /**
+   * SSSTik's current browser flow: fetch a fresh page token, then submit the
+   * TikTok URL as form data. The old hard-coded JSON token expired and the
+   * endpoint now returns HTML rather than a JSON { url } object.
+   */
   private async trySSSMethod(url: string): Promise<VideoData | null> {
     try {
-      const response = await http.post(
-        'https://ssstik.io/abc',
-        {
-          id: url,
-          locale: 'en',
-          tt: 'RFBiZ3Bi',
+      const page = await http.get('https://ssstik.io/en', {
+        headers: {
+          'User-Agent': this.userAgent,
+          Accept: 'text/html,application/xhtml+xml',
         },
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': this.userAgent,
-            Accept: 'application/json, text/plain, */*',
-            Origin: 'https://ssstik.io',
-            Referer: 'https://ssstik.io/en',
-          },
-          timeout: 30000,
-        },
-      )
+        timeout: 15000,
+      })
+      const html = typeof page.data === 'string' ? page.data : ''
+      const token = html.match(/tt\\s*:\\s*['"]([\\w-]+)['"]/)?.[1]
+      if (!token) return null
 
-      if (response.data && response.data.url) {
-        const videoId = parseVideoId(url) || 'unknown'
-        return {
-          id: videoId,
-          title: response.data.title || 'TikTok Video (SSSt)',
-          url: url,
-          thumbnail: response.data.cover || '',
-          duration: response.data.duration || 0,
-          author: response.data.author || 'Unknown',
-          description: response.data.title || 'Downloaded via SSSTik',
-          downloadUrl: response.data.url,
-        }
+      const body = new URLSearchParams({ id: url, locale: 'en', tt: token })
+      const response = await http.post('https://ssstik.io/abc?url=dl', body, {
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': this.userAgent,
+          Accept: 'text/html, */*',
+          Origin: 'https://ssstik.io',
+          Referer: 'https://ssstik.io/en',
+          'HX-Current-URL': 'https://ssstik.io/en',
+          'HX-Request': 'true',
+          'HX-Target': 'target',
+          'HX-Trigger': 'button',
+        },
+        timeout: 25000,
+      })
+      const resultHtml = typeof response.data === 'string' ? response.data : ''
+      const links = [...resultHtml.matchAll(/href\\s*=\\s*["']([^"']+)["']/gi)]
+        .map((match) => match[1].replace(/&amp;/g, '&'))
+        .filter((href) => /^https?:\\/\\//i.test(href))
+      const downloadUrl =
+        links.find((href) => /ssscdn|tikcdn|tikwm|tiktokcdn/i.test(href)) ||
+        links.find((href) => /\\.mp4(?:[?#]|$)/i.test(href))
+      if (!downloadUrl) return null
+
+      const videoId = parseVideoId(url) || 'unknown'
+      const title =
+        resultHtml.match(/<(?:p|h[1-6])[^>]*class=["'][^"']*(?:maintext|download[^"']*)["'][^>]*>([\\s\\S]*?)<\\//i)?.[1]
+          ?.replace(/<[^>]+>/g, ' ')
+          .replace(/\\s+/g, ' ')
+          .trim() || 'TikTok Video'
+      return {
+        id: videoId,
+        title,
+        url,
+        thumbnail: '',
+        duration: 0,
+        author: 'Unknown',
+        description: 'Downloaded via SSSTik',
+        downloadUrl,
+        isPhotoCarousel: false,
       }
-    } catch {
-      throw new Error('SSSTik method failed')
+    } catch (error) {
+      console.warn('[ssstik] extractor failed:', error)
+      return null
     }
-    return null
+  }
+
+  /**
+   * Optional TikHub API provider. It is enabled only when TIKHUB_API_KEY is
+   * configured; without the key the free extractors continue unchanged.
+   */
+  private async tryTikHubMethod(url: string): Promise<VideoData | null> {
+    const apiKey = process.env.TIKHUB_API_KEY?.trim()
+    const videoId = parseVideoId(url)
+    if (!apiKey || !videoId) return null
+
+    try {
+      const endpoint =
+        'https://api.tikhub.io/api/v1/tiktok/app/v3/fetch_one_video?aweme_id=' +
+        encodeURIComponent(videoId)
+      const response = await http.get(endpoint, {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          Accept: 'application/json',
+          'User-Agent': this.userAgent,
+        },
+        timeout: 20000,
+      })
+      const root = response.data?.data ?? response.data
+      const detail = root?.aweme_detail ?? root?.data?.aweme_detail ?? root
+      const video = detail?.video ?? root?.video ?? {}
+      const candidates = [
+        video?.no_watermark_video_url,
+        video?.play_addr?.url_list?.[0],
+        video?.playAddr?.urlList?.[0],
+        video?.download_addr?.url_list?.[0],
+      ]
+      const downloadUrl = candidates.find(
+        (value) => typeof value === 'string' && /^https?:\\/\\//i.test(value),
+      )
+      if (!downloadUrl) return null
+
+      const author =
+        detail?.author?.nickname ||
+        detail?.author?.unique_id ||
+        detail?.author?.uniqueId ||
+        'Unknown'
+      const title =
+        detail?.desc ||
+        detail?.share_info?.share_title ||
+        'TikTok Video'
+      const cover =
+        video?.cover?.url_list?.[0] ||
+        video?.origin_cover?.url_list?.[0] ||
+        ''
+      return {
+        id: videoId,
+        title,
+        url,
+        thumbnail: cover,
+        duration: Math.round((video?.duration || 0) / 1000),
+        author,
+        description: title,
+        downloadUrl,
+        isPhotoCarousel: false,
+      }
+    } catch (error) {
+      console.warn('[tikhub] API request failed:', error)
+      return null
+    }
   }
 
   private async tryTikwmMethod(url: string): Promise<VideoData | null> {
