@@ -3668,36 +3668,53 @@ export class Downloader {
 
   private async tryTikwmMethod(url: string): Promise<VideoData | null> {
     try {
-      const response = await http.post(
-        'https://www.tikwm.com/api/',
-        {
-          url: url,
-          count: 12,
-          cursor: 0,
-          // NO `web: 1`. That flag switches every URL in the response over to
-          // tikwm's own host: the cover becomes a hotlink-gated path that 403s
-          // for everyone (killing the preview poster) and `origin_cover` /
-          // `ai_dynamic_cover` come back empty, so there is no absolute cover
-          // left to fall back to. Without the flag we get the signed tiktokcdn
-          // originals, which the browser loads directly (200) and which our
-          // /api/video proxy can still range-fetch — verified against the
-          // deployed Worker: 206 with a correct Content-Range.
-          hd: this.videoQuality === 'sd' ? 0 : 1,
-        },
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': this.userAgent,
-            Accept: 'application/json, text/plain, */*',
-            Origin: 'https://www.tikwm.com',
-            Referer: 'https://www.tikwm.com/',
-          },
-          timeout: 30000,
-        },
-      )
+      // TikWM's public endpoint accepts form-urlencoded requests. Sending
+      // JSON here used to work on some deployments, but newer edge/API paths
+      // can reject it or return an empty payload. Use the same wire format as
+      // its documented/community clients, then retry once through GET if the
+      // POST is rejected or returns no usable data.
+      const headers = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': this.userAgent,
+        Accept: 'application/json, text/plain, */*',
+        Origin: 'https://www.tikwm.com',
+        Referer: 'https://www.tikwm.com/',
+      }
+      const params = new URLSearchParams({
+        url,
+        count: '12',
+        cursor: '0',
+        // Keep TikWM's signed TikTok CDN URLs rather than its hotlink-gated
+        // own-host URLs; these can be fetched by our media proxy.
+        hd: this.videoQuality === 'sd' ? '0' : '1',
+      })
 
-      if (response.data && response.data.code === 0 && response.data.data) {
-        const data = response.data.data
+      let payload: any = null
+      try {
+        const response = await http.post(
+          'https://www.tikwm.com/api/',
+          params,
+          { headers, timeout: 25000 },
+        )
+        payload = response.data
+      } catch (postError) {
+        console.warn('[tikwm] form POST failed; trying GET fallback:', postError)
+      }
+
+      if (payload?.code !== 0 || !payload?.data) {
+        try {
+          const response = await http.get(
+            'https://www.tikwm.com/api/',
+            { params, headers: { ...headers, 'Content-Type': 'application/json' }, timeout: 20000 },
+          )
+          payload = response.data
+        } catch (getError) {
+          console.warn('[tikwm] GET fallback failed:', getError)
+        }
+      }
+
+      if (payload && payload.code === 0 && payload.data) {
+        const data = payload.data
         const videoId = parseVideoId(url) || 'unknown'
 
         const thumbnail = pickTikwmCover(data)
