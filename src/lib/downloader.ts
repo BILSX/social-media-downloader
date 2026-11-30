@@ -3649,7 +3649,13 @@ export class Downloader {
       })
       const html = typeof page.data === 'string' ? page.data : ''
       const token = html.match(/tt\s*:\s*['"]([\w-]+)['"]/)?.[1]
-      if (!token) return null
+      if (!token) {
+        console.warn('[ssstik] page did not expose a fresh token:', {
+          status: page.status,
+          htmlLength: html.length,
+        })
+        return null
+      }
 
       const body = new URLSearchParams({ id: url, locale: 'en', tt: token })
       const response = await http.post('https://ssstik.io/abc?url=dl', body, {
@@ -3677,7 +3683,16 @@ export class Downloader {
       const downloadUrl =
         links.find((href) => /ssscdn|tikcdn|tikwm|tiktokcdn/i.test(href)) ||
         links.find((href) => /\.mp4(?:[?#]|$)/i.test(href))
-      if (!downloadUrl) return null
+      if (!downloadUrl) {
+        console.warn('[ssstik] response contained no usable download link:', {
+          status: response.status,
+          htmlLength: resultHtml.length,
+          absoluteLinks: links.length,
+          hasTikcdn: /tikcdn|ssscdn/i.test(resultHtml),
+          hasMp4: /\.mp4(?:[?#"'\s]|$)/i.test(resultHtml),
+        })
+        return null
+      }
 
       const videoId = parseVideoId(url) || 'unknown'
       const title =
@@ -3785,6 +3800,7 @@ export class Downloader {
         url,
         count: '12',
         cursor: '0',
+        web: '1',
         // Keep TikWM's signed TikTok CDN URLs rather than its hotlink-gated
         // own-host URLs; these can be fetched by our media proxy.
         hd: this.videoQuality === 'sd' ? '0' : '1',
@@ -3813,6 +3829,13 @@ export class Downloader {
         } catch (getError) {
           console.warn('[tikwm] GET fallback failed:', getError)
         }
+      }
+
+      if (payload?.code !== 0 || !payload?.data) {
+        console.warn('[tikwm] no usable result:', {
+          code: payload?.code ?? 'no-response',
+          message: typeof payload?.msg === 'string' ? payload.msg.slice(0, 160) : '',
+        })
       }
 
       if (payload && payload.code === 0 && payload.data) {
