@@ -3703,9 +3703,10 @@ export class Downloader {
 
       if (payload?.code !== 0 || !payload?.data) {
         try {
+          const query = new URLSearchParams(params)
           const response = await http.get(
-            'https://www.tikwm.com/api/',
-            { params, headers: { ...headers, 'Content-Type': 'application/json' }, timeout: 20000 },
+            `https://www.tikwm.com/api/?${query.toString()}`,
+            { headers: { 'User-Agent': this.userAgent, Accept: 'application/json, text/plain, */*', Referer: 'https://www.tikwm.com/' }, timeout: 20000 },
           )
           payload = response.data
         } catch (getError) {
