@@ -3183,10 +3183,13 @@ export class Downloader {
     //     that always misses.
     const methods = [
       () => this.tryYtDlpTikTok(url),
+      // SSSTik is a small, two-request resolver rather than a full TikTok-page
+      // scrape. Give it a chance on Workers; keep the heavier page scrapers
+      // disabled there because they routinely hit bot walls and CPU limits.
+      () => this.trySSSMethod(url),
       ...(htmlScrapingAvailable()
         ? [
             () => this.trySnaptikMethod(url),
-            () => this.trySSSMethod(url),
             () => this.tryDirectTikTokScraping(url),
           ]
         : []),
