@@ -3664,9 +3664,13 @@ export class Downloader {
         timeout: 25000,
       })
       const resultHtml = typeof response.data === 'string' ? response.data : ''
-      const links = [...resultHtml.matchAll(/href\\s*=\\s*["']([^"']+)["']/gi)]
-        .map((match) => match[1].replace(/&amp;/g, '&'))
-        .filter((href) => /^https?:\\/\\//i.test(href))
+      const links: string[] = []
+      const hrefPattern = /href\\s*=\\s*["']([^"']+)["']/gi
+      let hrefMatch: RegExpExecArray | null
+      while ((hrefMatch = hrefPattern.exec(resultHtml)) !== null) {
+        const href = hrefMatch[1].replace(/&amp;/g, '&')
+        if (/^https?:\\/\\//i.test(href)) links.push(href)
+      }
       const downloadUrl =
         links.find((href) => /ssscdn|tikcdn|tikwm|tiktokcdn/i.test(href)) ||
         links.find((href) => /\\.mp4(?:[?#]|$)/i.test(href))
