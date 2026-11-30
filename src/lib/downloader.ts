@@ -3645,7 +3645,7 @@ export class Downloader {
         timeout: 15000,
       })
       const html = typeof page.data === 'string' ? page.data : ''
-      const token = html.match(/tt\\s*:\\s*['"]([\\w-]+)['"]/)?.[1]
+      const token = html.match(/tt\s*:\s*['"]([\w-]+)['"]/)?.[1]
       if (!token) return null
 
       const body = new URLSearchParams({ id: url, locale: 'en', tt: token })
@@ -3665,22 +3665,22 @@ export class Downloader {
       })
       const resultHtml = typeof response.data === 'string' ? response.data : ''
       const links: string[] = []
-      const hrefPattern = /href\\s*=\\s*["']([^"']+)["']/gi
+      const hrefPattern = /href\s*=\s*["']([^"']+)["']/gi
       let hrefMatch: RegExpExecArray | null
       while ((hrefMatch = hrefPattern.exec(resultHtml)) !== null) {
         const href = hrefMatch[1].replace(/&amp;/g, '&')
-        if (/^https?:\\/\\//i.test(href)) links.push(href)
+        if (/^https?:\/\//i.test(href)) links.push(href)
       }
       const downloadUrl =
         links.find((href) => /ssscdn|tikcdn|tikwm|tiktokcdn/i.test(href)) ||
-        links.find((href) => /\\.mp4(?:[?#]|$)/i.test(href))
+        links.find((href) => /\.mp4(?:[?#]|$)/i.test(href))
       if (!downloadUrl) return null
 
       const videoId = parseVideoId(url) || 'unknown'
       const title =
-        resultHtml.match(/<(?:p|h[1-6])[^>]*class=["'][^"']*(?:maintext|download[^"']*)["'][^>]*>([\\s\\S]*?)<\\//i)?.[1]
+        resultHtml.match(/<(?:p|h[1-6])[^>]*class=["'][^"']*(?:maintext|download[^"']*)["'][^>]*>([\s\S]*?)<\//i)?.[1]
           ?.replace(/<[^>]+>/g, ' ')
-          .replace(/\\s+/g, ' ')
+          .replace(/\s+/g, ' ')
           .trim() || 'TikTok Video'
       return {
         id: videoId,
@@ -3730,7 +3730,7 @@ export class Downloader {
         video?.download_addr?.url_list?.[0],
       ]
       const downloadUrl = candidates.find(
-        (value) => typeof value === 'string' && /^https?:\\/\\//i.test(value),
+        (value) => typeof value === 'string' && /^https?:\/\//i.test(value),
       )
       if (!downloadUrl) return null
 
